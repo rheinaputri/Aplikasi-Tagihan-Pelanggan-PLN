@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Estimasi Tagihan Listrik (DPP)</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+:root{--bg:#f5f6f8;--card:#fff;--tx:#1c2430;--mut:#667085;--bd:#e3e6ec;--ac:#2e7d32;--yel:#fff200;--org:#d9d9d9;--sisa:#fff200;--blu:#b4c6e7;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#14181f;--card:#1e242d;--tx:#e8ecf2;--mut:#98a2b3;--bd:#2f3744;--ac:#66bb6a;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+.wrap{max-width:1200px;margin:0 auto;padding:24px 16px 48px}
+h1{font-size:22px;margin:0 0 4px}.sub{color:var(--mut);margin:0 0 20px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:18px;margin-bottom:16px}
+#drop{border:2px dashed var(--bd);border-radius:12px;padding:28px;text-align:center;cursor:pointer;transition:.15s}
+#drop:hover,#drop.on{border-color:var(--ac);background:rgba(46,125,50,.06)}
+#drop b{display:block;font-size:16px}#fname{color:var(--mut);margin-top:4px;font-size:13px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+.stat{border:1px solid var(--bd);border-radius:10px;padding:12px 14px}
+.stat small{color:var(--mut);display:block}.stat strong{font-size:22px}
+.big{background:#ffc000;color:#000;border-radius:12px;padding:16px 20px;margin-top:12px}
+.big small{opacity:.85;display:block}.big strong{font-size:30px}
+.opts{display:flex;gap:16px;flex-wrap:wrap;align-items:end;margin-bottom:12px}
+label{font-size:13px;color:var(--mut);display:block}
+input[type=number]{width:110px;padding:7px 9px;border:1px solid var(--bd);border-radius:8px;background:var(--bg);color:var(--tx);font:inherit}
+button{background:var(--ac);color:#fff;border:0;border-radius:8px;padding:9px 16px;font:inherit;font-weight:600;cursor:pointer}
+button.sec{background:transparent;color:var(--tx);border:1px solid var(--bd)}
+.hint{color:var(--mut);font-size:13px;margin:4px 0 10px}
+.tw{overflow-x:auto;border:1px solid var(--bd);border-radius:10px}
+table{border-collapse:collapse;width:100%;font-size:13px;white-space:nowrap}
+th{background:var(--ac);color:#fff;text-align:left;padding:7px 10px;position:sticky;top:0}
+td{padding:6px 10px;border-top:1px solid var(--bd)}
+td.n{text-align:right;font-variant-numeric:tabular-nums}
+tbody tr{cursor:pointer}tbody tr:hover td{filter:brightness(.96)}
+tr.base td{box-shadow:inset 0 2px 0 var(--ac)}
+.leg{display:flex;gap:14px;font-size:13px;color:var(--mut);margin-bottom:8px;flex-wrap:wrap}
+.leg i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:5px;vertical-align:-1px;border:1px solid var(--bd)}
+.err{color:#d93025;margin-top:10px}
+.det{width:100%;max-width:420px;border-collapse:collapse}.det td{border:1px solid var(--bd);padding:7px 10px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>⚡ Estimasi Tagihan Listrik</h1>
+  <p class="sub">Upload file Excel DPP, perhitungan muncul otomatis, lalu export dengan format perhitungan di samping tabel.</p>
+
+  <div class="card">
+    <div id="drop"><b>Klik atau seret file Excel (.xlsx) ke sini</b><div id="fname">Belum ada file</div></div>
+    <input id="file" type="file" accept=".xlsx" hidden>
+    <div id="err" class="err" hidden></div>
+  </div>
+
+  <div id="out" hidden>
+    <div class="card">
+      <div class="opts">
+        <div><label>Jumlah bulan turun (dari atas)</label><input id="low" type="number" min="0" value="0"></div>
+        <div><label>Jumlah bulan untuk rata-rata</label><input id="avgn" type="number" min="1" value="6"></div>
+        <button class="sec" id="auto">Deteksi otomatis</button>
+        <button id="exp">⬇ Export Excel</button>
+      </div>
+      <div class="hint">Tips: klik sebuah baris di tabel untuk menjadikannya <b>awal bulan stabil</b> (baris di atasnya dianggap bulan yang turun).</div>
+
+      <div class="grid">
+        <div class="stat"><small>Rata-rata (kWh)</small><strong id="vAvg">-</strong></div>
+        <div class="stat"><small>Rp/kWh</small><strong id="vRp">-</strong><small id="vRpS"></small></div>
+        <div class="stat"><small>Selisih (kWh)</small><strong id="vSel">-</strong></div>
+      </div>
+      <div class="big"><small>Estimasi tagihan (tanpa PPJ) = selisih × Rp/kWh</small><strong id="vEst">-</strong></div>
+    </div>
+
+    <div class="card">
+      <b>Rincian selisih</b>
+      <table class="det" id="det" style="margin-top:8px"></table>
+    </div>
+
+    <div class="card">
+            <div class="tw"><table id="tbl"></table></div>
+      <div class="hint">Kolom yang tidak penting disembunyikan di tabel dan di file export. Garis hijau = awal bulan stabil (baris acuan Rp/kWh).</div>
+    </div>
+  </div>
+</div>
+
+<script>
+// Kolom yang disembunyikan (tidak urgent)
+const HIDE = ['GOL','FRT','RPBK','TGKOREKSI','SLAWBP','SAHWBP','SLAKVARH','SAHKVARH','FAKM','RPBEBAN','RPWBP','RPBLOK3','RPKVARH','RPMAT','RPPPN','RPBPJU','RPANGS','TRAFO'];
+const $ = id => document.getElementById(id);
+const clean = s => String(s ?? '').replace(/\u00a0/g,' ').trim();
+const nf = new Intl.NumberFormat('id-ID',{maximumFractionDigits:0});
+const rp = n => 'Rp ' + nf.format(Math.round(n));
+
+let buf, fileName, headers = [], rows = [], state = {low:0, avgn:6}, calc = null;
+
+function val(c){
+  let v = c.value;
+  if (v && typeof v === 'object' && !(v instanceof Date)){
+    if ('result' in v) v = v.result;
+    else if (v.richText) v = v.richText.map(t=>t.text).join('');
+    else if (v.text) v = v.text;
+  }
+  return v;
+}
+function fmt(v){
+  if (v == null || v === '') return '';
+  if (v instanceof Date){
+    if (v.getUTCFullYear() < 1950) return v.toISOString().substr(11,8);
+    return v.toLocaleDateString('id-ID',{timeZone:'UTC',day:'2-digit',month:'short',year:'numeric'});
+  }
+  if (typeof v === 'string') return v.replace(/^'/,'');
+  return v;
+}
+
+// Jika file bukan .xlsx asli (.xls lama / HTML / CSV bernama .xlsx), ubah dulu jadi .xlsx asli
+async function normalize(ab){
+  const b = new Uint8Array(ab);
+  if (b[0]===0x50 && b[1]===0x4B) return ab; // 'PK' = zip = xlsx asli
+  const sw = XLSX.read(ab,{type:'array',cellDates:true});
+  const aoa = XLSX.utils.sheet_to_json(sw.Sheets[sw.SheetNames[0]],{header:1,raw:true,defval:null});
+  const wb = new ExcelJS.Workbook(), ws = wb.addWorksheet('Sheet1');
+  aoa.forEach(r => ws.addRow(r));
+  return await wb.xlsx.writeBuffer();
+}
+
+async function load(file){
+  $('err').hidden = true;
+  try{
+    buf = await normalize(await file.arrayBuffer()); fileName = file.name.replace(/\.xls$/i,'.xlsx');
+    $('fname').textContent = file.name;
+    const wb = new ExcelJS.Workbook(); await wb.xlsx.load(buf);
+    const ws = wb.worksheets[0];
+    headers = [];
+    ws.getRow(1).eachCell({includeEmpty:false},(c,i)=>{ const h = clean(val(c)); if (h && h!=='PERHITUNGAN') headers.push({i,name:h}); });
+    const iK = headers.find(h=>h.name==='PEMKWH'), iP = headers.find(h=>h.name==='RPPTL');
+    if (!iK || !iP) throw new Error('Kolom PEMKWH dan/atau RPPTL tidak ditemukan di baris 1.');
+    rows = [];
+    for (let r=2; r<=ws.rowCount; r++){
+      const row = ws.getRow(r);
+      const num = v => typeof v==='number' ? v : Number(String(v??'').replace(/,/g,'').trim());
+      const kwh = num(val(row.getCell(iK.i))), ptl = num(val(row.getCell(iP.i)));
+      if (!isFinite(kwh) || val(row.getCell(iK.i)) == null || val(row.getCell(iK.i)) === '') continue;
+      const o = {r, kwh, ptl:isFinite(ptl)?ptl:0, v:{}};
+      headers.forEach(h => o.v[h.name] = val(row.getCell(h.i)));
+      rows.push(o);
+    }
+    if (!rows.length) throw new Error('Tidak ada data PEMKWH yang terbaca.');
+    state.avgn = Math.max(1, +$('avgn').value || 6);
+    state.low = autoLow();
+    $('out').hidden = false;
+    render();
+  }catch(e){ $('err').textContent = 'Gagal membaca file: ' + e.message; $('err').hidden = false; $('out').hidden = true; }
+}
+
+// Deteksi: acuan = level normal (median dari nilai-nilai tertinggi di 15 bulan terakhir).
+// Baris paling atas yang jauh di bawah acuan dianggap bulan turun; bulan stabil dimulai dari baris pertama yang sudah "normal".
+// Contoh: 40,40,60,50,101,300,450,450,440 -> mulai dari 300.
+function autoLow(){
+  const top = rows.slice(0,15).map(r=>r.kwh).sort((a,b)=>b-a);
+  const t = top.slice(0, Math.max(3, Math.ceil(top.length*2/3)));
+  const ref = t[Math.floor(t.length/2)];
+  let n = 0;
+  while (n < rows.length-1 && rows[n].kwh < 0.35*ref) n++;
+  return n;
+}
+
+function compute(){
+  const {low, avgn} = state;
+  const stable = rows.slice(low, low+avgn);
+  if (!stable.length) return null;
+  let avg = stable.reduce((a,r)=>a+r.kwh,0)/stable.length;
+  const lows = rows.slice(0,low).map(r=>({r, diff: avg - r.kwh}));
+  const sel = lows.reduce((a,x)=>a+x.diff,0);
+  const base = rows[low];
+  const rpkwh = base.kwh ? base.ptl/base.kwh : 0;
+  return {avg, lows, sel, base, rpkwh, est: sel*rpkwh, stable};
+}
+
+function render(){
+  $('low').value = state.low; $('avgn').value = state.avgn;
+  calc = compute(); if (!calc) return;
+  $('vAvg').textContent = nf.format(calc.avg);
+  $('vRp').textContent = rp(calc.rpkwh);
+  $('vRpS').textContent = `${nf.format(calc.base.ptl)} ÷ ${nf.format(calc.base.kwh)}`;
+  $('vSel').textContent = nf.format(calc.sel);
+  $('vEst').textContent = rp(calc.est);
+
+  $('det').innerHTML = '<tr><td><b>(rata2 − pemkwh)</b></td><td class="n"><b>hasil selisih</b></td></tr>' +
+    (calc.lows.length ? calc.lows.map(x=>`<tr><td>${nf.format(calc.avg)} − ${x.r.kwh}</td><td class="n">${nf.format(x.diff)}</td></tr>`).join('')
+      : '<tr><td colspan="2">Tidak ada bulan turun.</td></tr>') +
+    `<tr><td><b>Total selisih</b></td><td class="n"><b>${nf.format(calc.sel)}</b></td></tr>`;
+
+  const vis = headers.filter(h=>!HIDE.includes(h.name));
+  let html = '<thead><tr>'+vis.map(h=>`<th>${h.name}</th>`).join('')+'</tr></thead><tbody>';
+  rows.forEach((row,idx)=>{
+    let cls = '';
+    if (idx < state.low) cls = 'low';
+    else if (idx < state.low+state.avgn) cls = 'avg';
+    if (idx === state.low) cls += ' base';
+    html += `<tr class="${cls}" data-i="${idx}">` + vis.map(h=>{
+      const v = row.v[h.name], num = typeof v === 'number';
+      const k = h.name==='PEMKWH' ? ' k' : '';
+      return `<td class="${num?'n':''}${k}">${num ? (h.name==='NO'||h.name==='UNITUP'||h.name==='DAYA'?v:nf.format(v)) : fmt(v)}</td>`;
+    }).join('')+'</tr>';
+  });
+  $('tbl').innerHTML = html + '</tbody>';
+}
+
+async function exportXlsx(){
+  const wb = new ExcelJS.Workbook(); await wb.xlsx.load(buf);
+  const ws = wb.worksheets[0];
+  const c = calc, last = Math.max(...headers.map(h=>h.i));
+  const C1 = last + 2, C2 = C1 + 1;
+  const col = n => ws.getColumn(n).letter;
+
+  headers.forEach(h => { ws.getColumn(h.i).hidden = HIDE.includes(h.name); });
+
+  // bersihkan blok perhitungan lama (jika ada)
+  for (let r=1; r<=Math.max(40, ws.rowCount); r++) for (const cc of [C1-1,C1,C2]) { const cell = ws.getCell(r,cc); cell.value = null; cell.style = {}; }
+
+  // header tabel hijau, teks putih tebal
+  headers.forEach(h => { const cell = ws.getCell(1,h.i); cell.fill = {type:'pattern',pattern:'solid',fgColor:{argb:'FF92D050'}}; cell.font = {bold:true,color:{argb:'FFFFFFFF'}}; });
+  // warnai kolom PEMKWH
+  const iK = headers.find(h=>h.name==='PEMKWH').i, iP = headers.find(h=>h.name==='RPPTL').i;
+  const fill = rgb => ({type:'pattern',pattern:'solid',fgColor:{argb:rgb}});
+  rows.forEach((row,idx)=>{
+    ws.getCell(row.r,iK).fill = {type:'pattern',pattern:'none'}; // isi tabel putih, tanpa highlight
+  });
+
+  const border = {top:{style:'thin'},left:{style:'thin'},bottom:{style:'thin'},right:{style:'thin'}};
+  const put = (r,cc,v,o={}) => { const cell = ws.getCell(r,cc); cell.value = v; cell.border = border; if (o.fill) cell.fill = fill(o.fill); if (o.bold || o.italic) cell.font = {bold:!!o.bold, italic:!!o.italic}; if (o.nf) cell.numFmt = o.nf; if (o.al) cell.alignment = o.al; return cell; };
+
+  ws.mergeCells(1,C1,1,C2);
+  put(1,C1,'PERHITUNGAN',{bold:true,fill:'FFFFC000',al:{horizontal:'center'}}); ws.getCell(1,C2).border = border; ws.getCell(1,C2).fill = fill('FFFFC000');
+  put(2,C1,'(rata2 - pemkwh)',{bold:true}); put(2,C2,'hasil selisih',{bold:true});
+  let r = 3;
+  const kRef = row => `${col(iK)}${row.r}`;
+  c.lows.forEach(x=>{
+    put(r,C1,c.avg,{nf:'0'});
+    put(r,C2,{formula:`${col(C1)}${r}-${kRef(x.r)}`, result:x.diff},{nf:'0'});
+    r++;
+  });
+  const sumRow = r;
+  put(sumRow,C2,{formula: c.lows.length ? `SUM(${col(C2)}3:${col(C2)}${sumRow-1})` : '0', result:c.sel},{nf:'0'});
+
+  const s = sumRow + 3;
+  const B = {bold:true, italic:true};  // label: tebal + miring
+  put(s,C1,'rata-rata :',B);   put(s,C2,c.avg,{nf:'0'});
+  put(s+1,C1,'rp/kwh :',B);    put(s+1,C2,{formula:`${col(iP)}${c.base.r}/${kRef(c.base)}`, result:c.rpkwh},{nf:'"Rp" #,##0'});
+  put(s+2,C1,'selisih :',B);   put(s+2,C2,{formula:`${col(C2)}${sumRow}`, result:c.sel},{nf:'0'});
+  put(s+3,C1,'estiminasi tagihan (tanpa ppj) :',B);
+  put(s+3,C2,{formula:`${col(C2)}${s+2}*${col(C2)}${s+1}`, result:c.est},{nf:'"Rp" #,##0',bold:true});
+  ws.getColumn(C1).width = 32; ws.getColumn(C2).width = 18; ws.getColumn(C1-1).width = 3;
+  ws.getColumn(C1-1).hidden = false;
+
+  const out = await wb.xlsx.writeBuffer();
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([out],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
+  a.download = 'hasil_' + fileName; document.body.appendChild(a); a.click(); a.remove();
+}
+
+// events
+const drop = $('drop');
+drop.onclick = () => $('file').click();
+$('file').onchange = e => e.target.files[0] && load(e.target.files[0]);
+['dragover','dragenter'].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.add('on')}));
+['dragleave','drop'].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.remove('on')}));
+drop.addEventListener('drop',e=>{ const f = e.dataTransfer.files[0]; if (f) load(f); });
+$('low').oninput = e => { state.low = Math.min(Math.max(0,+e.target.value||0), rows.length-1); render(); };
+$('avgn').oninput = e => { state.avgn = Math.max(1,+e.target.value||1); render(); };
+$('auto').onclick = () => { state.low = autoLow(); render(); };
+$('tbl').onclick = e => { const tr = e.target.closest('tbody tr'); if (tr){ state.low = +tr.dataset.i; render(); } };
+$('exp').onclick = () => exportXlsx().catch(e=>{ $('err').textContent='Export gagal: '+e.message; $('err').hidden=false; });
+</script>
+</body>
+</html>
